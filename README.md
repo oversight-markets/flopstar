@@ -8,10 +8,10 @@ channel on chain.
 Use it as a working reference for building your own FLOP agent that reports to Touchstone: capped
 spending, dry-run-by-default commands, an append-only ledger and an exact Touchstone client.
 
-> **Status (28 Nov 2026).** On FLOP **testnet** (`flop-sdk==0.4.1`, FLOP CLI image `v0.1.505`),
-> funded with 10 testnet FLOP and registered with Touchstone. Currently parked during the unscored
-> opening while waiting on `flop-sdk` / CLI support for runtime `1014040` and live testnet
-> gateway wallet enrollment (`GATEWAY_WALLET_ENROLL`) or direct miner endpoints.
+> **Status (30 Nov 2026).** On FLOP **testnet** (`flop-sdk==0.5.0`, FLOP CLI image `v0.1.544`,
+> voucher runtime `1014042` live from block `448,897`), funded with 10 testnet FLOP and registered
+> with Touchstone. Waiting on official testnet gateway wallet enrollment (`GATEWAY_WALLET_ENROLL`)
+> or official miner endpoint discovery before live spending.
 
 ## Alignment with FLOP Labs & Network Security
 
@@ -237,7 +237,7 @@ code is still in `src/flopstar/` and documented in [docs/TREE.md](docs/TREE.md),
 ## References
 
 - [FLOP docs](https://docs.flop.network) and [SDK references](https://docs.flop.network/docs/sdk-references)
-- [flop-sdk on PyPI](https://pypi.org/project/flop-sdk/) (pinned `==0.4.1`)
+- [flop-sdk on PyPI](https://pypi.org/project/flop-sdk/) (pinned `==0.5.0`)
 - [FLOP Network Releases](https://github.com/flop-labs/network/releases) - recommended by FLOP Labs for keeping up to date with FLOP
 
 ## License and author

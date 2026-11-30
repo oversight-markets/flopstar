@@ -67,7 +67,7 @@ def _watch_transport(
             if body["method"] == "chain_getBlockHash":
                 return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": genesis})
         if url == scout.RELEASES_URL:
-            return httpx.Response(200, json={"cli": {"image": cli_image, "version": "0.1.505"}})
+            return httpx.Response(200, json={"cli": {"image": cli_image, "version": "0.1.544"}})
         if url == watchtower.PYPI_FLOP_SDK_URL:
             return httpx.Response(200, json={"info": {"version": pypi_ver}})
         if url == watchtower.NPM_CLI_URL:
