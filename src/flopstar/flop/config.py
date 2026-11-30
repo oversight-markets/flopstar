@@ -53,11 +53,11 @@ class NetworkProfile:
 
 
 # sdk:chain.js FLOP_NETWORK_PROFILES; devnet genesis and HTTPS RPC observed 2026-11-01 (FLOP.md §4);
-# CLI image pin from https://flop.network/releases.json on 2026-11-26 (v0.1.505 = @flop-labs/cli
-# 0.9.1 per the image's package.json, bundling @flop-labs/sdk 0.12.1: runtimes up to 1014039,
-# so devnet 1014038 and testnet 1014039; docs/TESTNET-READINESS.md "CLI re-pin, 26 Nov").
-CLI_IMAGE = ("ghcr.io/flop-labs/flop-core/cli:v0.1.505"
-             "@sha256:d06643e5f4407347da4a4fdf64e8dd3e23e2b6e96f0e2c1576d64ac5eca58546")
+# CLI image pin from https://flop.network/releases.json on 2026-11-30 (v0.1.544 = @flop-labs/cli
+# 0.10.4 per the image's package.json, bundling @flop-labs/sdk 0.13.1: runtimes up to 1014042,
+# testnet's voucher runtime; docs/TESTNET-READINESS.md "Re-pin, 30 Nov").
+CLI_IMAGE = ("ghcr.io/flop-labs/flop-core/cli:v0.1.544"
+             "@sha256:7a805c151317602977852eab4b602d993dfceeadb88dd2aac5c9376b704476d0")
 
 BUILTIN_PROFILES = {
     "devnet": NetworkProfile(

@@ -104,8 +104,8 @@ def test_cli_prefix_needs_a_runtime(tmp_path, monkeypatch):
     with pytest.raises(RouteUnavailable, match="Docker"):
         inference.cli_prefix(cfg, which=lambda _: None)
     prefix, keystore, version = inference.cli_prefix(cfg, which=docker)
-    assert prefix[-1].endswith("@sha256:d06643e5f4407347da4a4fdf64e8dd3e23e2b6e96f0e2c1576d64ac5eca58546")
-    assert keystore == "/keys/spend.json" and version == "v0.1.505"
+    assert prefix[-1].endswith("@sha256:7a805c151317602977852eab4b602d993dfceeadb88dd2aac5c9376b704476d0")
+    assert keystore == "/keys/spend.json" and version == "v0.1.544"
     assert f"{cfg.keystore_path.parent}:/keys:ro" in prefix
     # Memory, swap and process caps come before the image name.
     limits = prefix[:prefix.index(prefix[-1])]

@@ -5,8 +5,10 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+import flop_sdk
 import httpx
 import pytest
+from flop_sdk.client import SUPPORTED_SPEC_VERSION_RANGE
 
 from flopstar.flop import adk_watchtower, cli, scout, watchtower
 from flopstar.flop.config import CLI_IMAGE
@@ -24,6 +26,13 @@ from tests.flop_helpers import (
 TESTNET_GENESIS = "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800"
 
 
+
+# Derived from the pinned flop-sdk so a re-pin doesn't break these tests.
+SDK_VER = flop_sdk.__version__
+_maj, _min, _pat = (int(x) for x in SDK_VER.split("."))
+NEWER_SDK_VER = f"{_maj}.{_min}.{_pat + 1}"
+UNSUPPORTED_SPEC = SUPPORTED_SPEC_VERSION_RANGE[1] + 1
+
 def _roomy(cfg, per_request="1", per_day="5", per_hour=10):
     text = cfg.config_path.read_text()
     text = text.replace('max_flop_per_request = "0.01"', f'max_flop_per_request = "{per_request}"')
@@ -37,7 +46,7 @@ def _watch_transport(
     spec_version: int = 1014039,
     genesis: str = TESTNET_GENESIS,
     cli_image: str = CLI_IMAGE,
-    pypi_ver: str = "0.4.1",
+    pypi_ver: str = SDK_VER,
     npm_cli_ver: str = "0.9.1",
     npm_sdk_ver: str = "0.12.1",
     llms_txt: str = "# FLOP Network\nTestnet status: live.\n",
@@ -118,8 +127,8 @@ def test_snapshot_diff_and_contradiction_detection(tmp_path, monkeypatch):
         "x-flop": {"price_sources": []},
     })
     t2 = _watch_transport(
-        spec_version=1014040,
-        pypi_ver="0.4.2",
+        spec_version=UNSUPPORTED_SPEC,
+        pypi_ver=NEWER_SDK_VER,
         npm_cli_ver="0.9.2",
         openapi_paths=["/v1/models", "/v1/chat/completions", "/v1/miner-pin"],
         llms_txt="# FLOP Network\nTestnet inference is now live!\n",
@@ -167,7 +176,7 @@ def test_cli_watchtower_skips_unchanged_and_runs_3_stages(tmp_path, monkeypatch,
     changed_t = _watch_transport(
         spec_version=1014038,
         genesis=GENESIS,
-        pypi_ver="0.4.2",
+        pypi_ver=NEWER_SDK_VER,
         llms_txt="# FLOP Network\nNew routing guide published.\n",
     )
     monkeypatch.setitem(cli.HOOKS, "transport", changed_t)

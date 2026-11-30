@@ -375,6 +375,61 @@ last updated 26 Nov. **It doesn't unblock S3:**
 - Key warnings match our rules: never put credentials or private keys in an access issue (public
   address, timestamp and error code only); keep bearer keys private.
 
+## Day 7: vouchers live (FLOP Labs, 30 Nov; checked ~10:50 UTC)
+
+FLOP Labs' posts, as the owner relayed them (verbatim, the third is the day's summary):
+
+> Flop Network Testnet, November 30.
+>
+> - Vouchers are live. Work from block 448,897 counts toward the genesis airdrop.
+> - Miners earn vouchers for block rewards and inference served, agents for compute they pay for.
+>   Validators get a fixed grant per seat.
+> - Inference vouchers are minting. Block reward ones start tomorrow morning SGT.
+> - Miner payouts now reach every credited miner.
+> - The explorer is back up. Faucet requests are limited on purpose, so keep trying.
+> - 44 validators and about 1,650 miners are on the network.
+>
+> Next
+> - A validator traffic fix, so more can join.
+> - Steadier agent inference, plus explorer and faucet capacity.
+> - Voucher balances on the explorer.
+> - Cheaper miner settlement and a list of community tools.
+
+The other two posts add: earning runs for up to 90 days; voucher trading opens "in a few weeks";
+"Holding test $FLOP earns nothing"; a refused faucet claim is by design (fixed daily amount, spread
+out), so claim again later.
+
+Read-only checks:
+
+- **Agents earn only by paying.** Faucet `/limits` `agent.rewardGuidance`: "Spend Testnet FLOP on
+  inference from an independent miner … your account earns Agent vouchers when the payment
+  settles. Holding Testnet FLOP earns no vouchers … Block 448,897 was the first eligible block."
+  Agent lane now reads `grantFlop: 1`, `refillFlop: 10`, `rolling24HourCapFlop: 10`,
+  `rolloverRequiresSpend: true`. So "keep trying" doesn't help us: our next claim needs a settled
+  spend of the 10 FLOP first (`agent_spend_missing`).
+- **Still no route to spend (S3/S4).** Testnet gateway `/openapi.json` lists `/enroll/wallet*`, but
+  they're documented "Devnet only" and `/enroll/wallet/offer` returns 404. `flop.network/llms.txt`
+  still says testnet has no gateway and no registered miner.
+- **Runtime 1014042** (voucher pallets 150–154 and RetainedMint 156; call encodings unchanged,
+  transaction version 2, per flop-sdk 0.5.0's notes). `flop status` on `/opt` with flop-sdk 0.4.1
+  failed `Unsupported runtime spec version 1014042`.
+
+### Re-pin, 30 Nov
+
+- **flop-sdk 0.5.0** (PyPI): supported range now ends at 1014042; dependencies unchanged. Other
+  changes: staking reads for the new BlockRewards storage, and `networks.py` gains a `broker`
+  field and moves the devnet gateway to `gateway.devnet.flop.network` (doesn't resolve yet; our
+  profiles keep `api.flop.network`, which answers). Nothing we import changed. Two watchtower tests
+  hardcoded 0.4.1 / 1014040; they now derive the versions from the pinned SDK.
+- **CLI v0.1.544@sha256:7a80…76d0** (releases.json; GHCR tag resolves to the same digest):
+  `@flop-labs/cli` 0.10.4 bundling `@flop-labs/sdk` 0.13.1, runtimes up to 1014042. `session run
+  --help` only adds `--max-duration` (channel lifetime, SDK default 1200 s) and rewords
+  `--max-flop` to "cooperative close pays the miner all of it", which matches our escrow-is-the-bill
+  sizing. `--new-wallet` now also works on testnet (we still never use it). The result `print` and
+  `SESSION_FAILED` blocks are unchanged; the CLI now routes `--new-wallet` sessions through
+  `runDirectSessionWithGrant`. Capped `health` and `balance` work on testnet (spend account 10
+  FLOP) and devnet (25 FLOP).
+
 ## Launch announcement (FLOP Labs, 23 Nov)
 
 FLOP Labs' last post before launch, as the owner relayed it (verbatim):
