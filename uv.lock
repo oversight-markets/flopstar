@@ -796,7 +796,7 @@ wheels = [
 
 [[package]]
 name = "flop-sdk"
-version = "0.5.0"
+version = "0.7.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -805,9 +805,9 @@ dependencies = [
     { name = "substrate-interface" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/89/ca/810cceebe510fe943e8738d534930f999386332e6d9172e5df60f415d5e1/flop_sdk-0.5.0.tar.gz", hash = "sha256:a0a825e839f220ecfe56ca263a7c63faa88d87248cb317fae3cb8c9cab8093e2", size = 396567, upload-time = "2026-11-30T08:02:08.012Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/46/67/546d71121c3e4e2c0fdf85c46fe4f8bd2455b4d205fe9906e275707449f3/flop_sdk-0.7.1.tar.gz", hash = "sha256:9bc2b5dc683c1ad13f0d5838ac6282f721790aa9d21fd4c0dc52cad5bafb4208", size = 399811, upload-time = "2026-12-07T16:01:21.192Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cf/46/65e06c547626c374af60222ab0cd4fb1b04bb2764703eb8e00dfd2d23ddf/flop_sdk-0.5.0-py3-none-any.whl", hash = "sha256:1f8db4c35445242eca5e2dcba12aa64b56e25569f53abdbd5b1fd885367c3f9e", size = 62958, upload-time = "2026-11-30T08:02:06.729Z" },
+    { url = "https://files.pythonhosted.org/packages/19/d0/1d2dae6073c8c1745e46fe2d628e57e73c8e706f2ebba1a5cc5933a3a5a6/flop_sdk-0.7.1-py3-none-any.whl", hash = "sha256:e25cd4aa9986f3baa4663ef8e83861c298b4a03c8d309375a71efc12718c9c48", size = 64311, upload-time = "2026-12-07T16:01:20.044Z" },
 ]
 
 [[package]]
@@ -842,7 +842,7 @@ dev = [
 requires-dist = [
     { name = "base58", specifier = ">=2.1.1" },
     { name = "cryptography", specifier = ">=42.0.0" },
-    { name = "flop-sdk", specifier = "==0.5.0" },
+    { name = "flop-sdk", specifier = "==0.7.1" },
     { name = "google-adk", marker = "extra == 'adk'", specifier = ">=1.0.0" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "mcp", marker = "extra == 'adk'", specifier = ">=1.9.0" },

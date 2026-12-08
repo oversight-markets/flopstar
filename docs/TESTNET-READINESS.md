@@ -414,6 +414,18 @@ Read-only checks:
   transaction version 2, per flop-sdk 0.5.0's notes). `flop status` on `/opt` with flop-sdk 0.4.1
   failed `Unsupported runtime spec version 1014042`.
 
+### Re-pin, 8 Dec
+
+- **Runtime 1014049** (block-fee rebalance and per-model weight holds, #5492; transaction version 2
+  and call encodings unchanged; 1014048 rejected). Fixes the Testnet fee spike from early Dec.
+- **flop-sdk 0.7.1** (PyPI): `SUPPORTED_SPEC_VERSION_RANGE` ends at `1014049` (admits `1014047` and
+  `1014049` alongside `1014042`).
+- **CLI v0.1.650@sha256:46b0…57bf** (`releases.json`; `cli_npm_version` `0.11.1`): bundled SDK
+  admits up to `1014049` and caps default session opens at a 50× fee multiplier from `1014049`
+  (down from 5,000× on older runtimes). `session run --help` adds `--indexer <URL>` and changes the
+  default `--max-duration` to 3600 blocks; all flags we pass and the JSON output fields remain
+  compatible. Capped `health` and `balance` verified live on testnet (spend account 10 FLOP).
+
 ### Re-pin, 30 Nov
 
 - **flop-sdk 0.5.0** (PyPI): supported range now ends at 1014042; dependencies unchanged. Other

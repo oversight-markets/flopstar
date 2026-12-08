@@ -14,7 +14,7 @@ TESTNET_GENESIS = "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43c
 
 def _mock_transport(
     *,
-    spec_version: int = 1014042,
+    spec_version: int = 1014049,
     spec_name: str = "flop-testnet",
     genesis: str = TESTNET_GENESIS,
     cli_image: str = CLI_IMAGE,
@@ -35,7 +35,7 @@ def _mock_transport(
             if body["method"] == "chain_getBlockHash":
                 return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": genesis})
         if url == scout.RELEASES_URL:
-            return httpx.Response(200, json={"cli": {"image": cli_image, "version": "0.1.544"}})
+            return httpx.Response(200, json={"cli": {"image": cli_image, "version": "0.1.650"}})
         if url.endswith("/v1"):
             body = {"name": "FLOP Inference API"}
             if wallet_enrollment_url:

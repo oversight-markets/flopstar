@@ -7,7 +7,7 @@ Guidance for AI coding agents working in this repository.
 Flopstar is a Python 3.12 agent (managed with `uv`) with two main subsystems:
 
 1. **FLOP Network agent (`src/flopstar/flop/`)** — *active focus*: buys inference on the FLOP Network with capped spending, an append-only SQLite ledger, and encrypted, hash-checked turn reporting to **Touchstone** (`aes-256-gcm/v1`).
-   - Pinned to `flop-sdk==0.5.0` and FLOP CLI container image `v0.1.544` (testnet voucher runtime `1014042`, vouchers live from block `448,897`).
+   - Pinned to `flop-sdk==0.7.1` and FLOP CLI container image `v0.1.650` (`@flop-labs/cli` `0.11.1`, testnet runtime `1014049`, vouchers live from block `448,897`).
    - Deployed on the `flopstar` droplet and switched to **testnet** (10 FLOP in spend account, registered with Touchstone), currently waiting on FLOP miner-endpoint discovery or testnet gateway access before live spending.
    - Design, protocol facts, and open questions: `docs/FLOP.md` and `docs/TESTNET-READINESS.md`.
 2. **Close Call contest agent (`src/flopstar/`)** — *concluded (locked 4 Oct 2026)*: traded a 64-key net-flat NVDA futures tree on `technocore.chat` (`close-1`) with a read-only referee monitor. All contest services and timers are stopped and disabled, though the code and vendored settlement fold remain tested and maintained.

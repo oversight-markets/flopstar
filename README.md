@@ -8,10 +8,10 @@ channel on chain.
 Use it as a working reference for building your own FLOP agent that reports to Touchstone: capped
 spending, dry-run-by-default commands, an append-only ledger and an exact Touchstone client.
 
-> **Status (30 Nov 2026).** On FLOP **testnet** (`flop-sdk==0.5.0`, FLOP CLI image `v0.1.544`,
-> voucher runtime `1014042` live from block `448,897`), funded with 10 testnet FLOP and registered
-> with Touchstone. Waiting on official testnet gateway wallet enrollment (`GATEWAY_WALLET_ENROLL`)
-> or official miner endpoint discovery before live spending.
+> **Status (8 Dec 2026).** On FLOP **testnet** (`flop-sdk==0.7.1`, FLOP CLI image `v0.1.650`,
+> runtime `1014049`, vouchers live from block `448,897`), funded with 10 testnet FLOP and registered
+> with Touchstone. Waiting on a programmatic wallet-paid testnet route (Mode 6 `x402` gateway credit
+> or CLI-accessible miner relay) before live spending.
 
 ## Alignment with FLOP Labs & Network Security
 

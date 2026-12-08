@@ -53,11 +53,11 @@ class NetworkProfile:
 
 
 # sdk:chain.js FLOP_NETWORK_PROFILES; devnet genesis and HTTPS RPC observed 2026-11-01 (FLOP.md §4);
-# CLI image pin from https://flop.network/releases.json on 2026-11-30 (v0.1.544 = @flop-labs/cli
-# 0.10.4 per the image's package.json, bundling @flop-labs/sdk 0.13.1: runtimes up to 1014042,
-# testnet's voucher runtime; docs/TESTNET-READINESS.md "Re-pin, 30 Nov").
-CLI_IMAGE = ("ghcr.io/flop-labs/flop-core/cli:v0.1.544"
-             "@sha256:7a805c151317602977852eab4b602d993dfceeadb88dd2aac5c9376b704476d0")
+# CLI image pin from https://flop.network/releases.json on 2026-12-08 (v0.1.650, bundling SDK
+# support up to runtime 1014049 — block-fee rebalance + 50x session fee guard; matches npm
+# @flop-labs/cli 0.11.1 / @flop-labs/sdk 0.16.0; docs/TESTNET-READINESS.md "Re-pin, 8 Dec").
+CLI_IMAGE = ("ghcr.io/flop-labs/flop-core/cli:v0.1.650"
+             "@sha256:46b006e0454e4b7f74d3c6dadb340c10caf0cd02a2f0bcec5db57089b4aa57bf")
 
 BUILTIN_PROFILES = {
     "devnet": NetworkProfile(
@@ -69,7 +69,7 @@ BUILTIN_PROFILES = {
         indexer_url="https://explorer.devnet.flop.network",
         mcp_url="https://mcp.flop.network/mcp",
         genesis_hash="0x99c172c095340ace980631f9123544c6bebd4839f3437e463533422d8be2d631",
-        cli_npm_version="0.10.4",
+        cli_npm_version="0.11.1",
         cli_image=CLI_IMAGE,
         # Read from the devnet runtime (spec_version 1014003) on 2026-11-04; re-read unchanged at
         # spec 1014031 on 2026-11-22 and spec 1014034 on 2026-11-23.
@@ -90,7 +90,7 @@ BUILTIN_PROFILES = {
         indexer_url=None,
         mcp_url=None,
         genesis_hash="0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
-        cli_npm_version="0.10.4",
+        cli_npm_version="0.11.1",
         cli_image=CLI_IMAGE,  # the same release FLOP publishes for both networks
         # Read from the testnet runtime (spec 1014035) on 2026-11-24; re-read unchanged at spec
         # 1014039 on 2026-11-26 (ComputeChannel.MinForceOpenEscrowForFailedAck).
