@@ -213,3 +213,99 @@ def test_cli_testnet_dry_run_signs_and_sends_nothing(tmp_path, monkeypatch, caps
         cli.run_flop(["faucet", "--amount", "1"])
     cli.run_flop(["faucet", "--reconcile", "1"])
     assert "nothing sent" in capsys.readouterr().out
+
+
+def test_async_claim_polls_status_and_accepts_fractional_refill(testnet):
+    cfg, ledger, policy, _ = testnet
+    receipt = "0x" + "12" * 16
+    calls = []
+    status_hits = 0
+
+    def handle(request):
+        nonlocal status_hits
+        calls.append((request.method, request.url.path, dict(request.headers), request.content))
+        if request.url.path == "/chain":
+            return httpx.Response(200, json={
+                "network": "testnet", "genesisHash": TESTNET, "asyncClaims": True,
+            })
+        if request.url.path == "/limits":
+            return httpx.Response(200, json={"faucet": {
+                "status": "open", "agent": {"grantFlop": 1, "claimPath": faucet.AGENT_CLAIM_PATH}}})
+        if request.url.path == faucet.AGENT_CLAIM_PATH:
+            return httpx.Response(
+                202,
+                json={"success": False, "status": "pending", "receipt": receipt},
+                headers={"retry-after": "2"},
+            )
+        if request.url.path == faucet.AGENT_CLAIM_STATUS_PATH:
+            assert request.headers["authorization"] == f"Bearer {receipt}"
+            status_hits += 1
+            if status_hits == 1:
+                return httpx.Response(503, json={"queue": "busy"}, headers={"retry-after": "1"})
+            # Spend-scaled refill (e.g. 2x 0.425 = 0.85 FLOP) can be a non-integer decimal.
+            return httpx.Response(200, json={
+                "success": True, "amount": "0.85", "txHash": TX, "status": "finalized",
+            })
+        raise AssertionError(f"unexpected {request.method} {request.url}")
+
+    sleeps = []
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    out = faucet.claim(cfg, policy, Chain(), client, ADDRESS, keypair,
+                       sleep=sleeps.append, poll_timeout_s=30.0)
+    assert out["status"] == "funded" and out["amount"] == "0.85" and out["receipt"] == receipt
+    assert sleeps == [2.0, 1.0]
+    post_body = json.loads(calls[2][3])
+    assert post_body["async"] is True
+    assert not cfg.kill_path.exists()
+    row = ledger.conn.execute("SELECT * FROM flop_faucet_draws").fetchone()
+    assert row["status"] == "funded" and row["amount"] == str(85 * 10**16)
+
+
+def test_async_claim_timeout_stays_unknown_without_tripping(testnet):
+    cfg, ledger, policy, _ = testnet
+    receipt = "0x" + "34" * 16
+
+    def handle(request):
+        if request.url.path == "/chain":
+            return httpx.Response(200, json={
+                "network": "testnet", "genesisHash": TESTNET, "asyncClaims": True,
+            })
+        if request.url.path == "/limits":
+            return httpx.Response(200, json={"faucet": {
+                "status": "open", "agent": {"grantFlop": 1, "claimPath": faucet.AGENT_CLAIM_PATH}}})
+        if request.url.path == faucet.AGENT_CLAIM_PATH:
+            return httpx.Response(
+                202,
+                json={"success": False, "status": "pending", "receipt": receipt},
+                headers={"retry-after": "10"},
+            )
+        raise AssertionError(f"unexpected {request.method} {request.url}")
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    out = faucet.claim(cfg, policy, Chain(), client, ADDRESS, keypair,
+                       sleep=lambda _: None, poll_timeout_s=5.0)
+    assert out["status"] == "unknown" and out["queued"] is True and out["receipt"] == receipt
+    assert not cfg.kill_path.exists()
+    assert ledger.get_faucet(out["draw_id"])["status"] == "requested"
+
+
+def test_async_claim_invalid_receipt_trips_and_stays_open(testnet):
+    cfg, ledger, policy, _ = testnet
+
+    def handle(request):
+        if request.url.path == "/chain":
+            return httpx.Response(200, json={
+                "network": "testnet", "genesisHash": TESTNET, "asyncClaims": True,
+            })
+        if request.url.path == "/limits":
+            return httpx.Response(200, json={"faucet": {
+                "status": "open", "agent": {"grantFlop": 1, "claimPath": faucet.AGENT_CLAIM_PATH}}})
+        if request.url.path == faucet.AGENT_CLAIM_PATH:
+            return httpx.Response(202, json={"success": False, "status": "pending", "receipt": "bad"})
+        raise AssertionError(f"unexpected {request.method} {request.url}")
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    with pytest.raises(faucet.FaucetError, match="invalid async receipt"):
+        faucet.claim(cfg, policy, Chain(), client, ADDRESS, keypair, sleep=lambda _: None)
+    assert cfg.kill_path.exists()
+    assert ledger.conn.execute("SELECT status FROM flop_faucet_draws").fetchone()[0] == "requested"

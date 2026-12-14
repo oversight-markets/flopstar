@@ -86,8 +86,9 @@ BUILTIN_PROFILES = {
         rpc_http_url="https://testnet.flop.network",  # answers JSON-RPC POSTs (24 Nov)
         faucet_url="https://faucet.flop.network",
         gateway_url="https://gateway.testnet.flop.network/v1",
-        # SPEC(S3): no testnet offer indexer is named anywhere.
-        indexer_url=None,
+        # Official Testnet signed-offer indexer (FLOP_INDEXER_URL in @flop-labs/cli & chat.flop.network;
+        # serves GET /api/session-offers).
+        indexer_url="https://mailbox.testnet.flop.network",
         mcp_url=None,
         genesis_hash="0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
         cli_npm_version="0.11.1",

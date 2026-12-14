@@ -28,6 +28,7 @@ from .wallet import spend_address
 RELEASES_URL = "https://flop.network/releases.json"
 SCOUT_TIMEOUT_S = 15
 _ENDPOINT_KEYS = ("endpoint", "session_endpoint", "url", "http_endpoint", "https_endpoint")
+_MODE6_KEYWORDS = ("x402", "credit", "wallet-pay", "sponsored")
 _TEN_FLOP = 10 * 10**18
 
 
@@ -211,35 +212,95 @@ def _probe_faucet(client: httpx.Client, cfg: FlopConfig) -> tuple[dict, list[str
             f"FAUCET_UNAVAILABLE: {url}/limits ({err})"
         ]
     faucet_info = limits.get("faucet") if isinstance(limits.get("faucet"), dict) else {}
-    agent_info = limits.get("agent") if isinstance(limits.get("agent"), dict) else {}
+    # Live testnet nests `agent` and `dailyCap` under `faucet`; older layouts placed `agent` top-level.
+    agent_info = faucet_info.get("agent") if isinstance(faucet_info.get("agent"), dict) else (
+        limits.get("agent") if isinstance(limits.get("agent"), dict) else {}
+    )
+    daily_cap = faucet_info.get("dailyCap") if isinstance(faucet_info.get("dailyCap"), dict) else {}
+    pools = agent_info.get("pools") if isinstance(agent_info.get("pools"), dict) else {}
+    refill_pool = pools.get("refill") if isinstance(pools.get("refill"), dict) else {}
+    queue_info = agent_info.get("queue") if isinstance(agent_info.get("queue"), dict) else {}
+    chain_info, _, _ = _json_get(client, f"{url}/chain")
+    async_claims = (
+        chain_info.get("asyncClaims") is True if isinstance(chain_info, dict) else None
+    )
+
     status = faucet_info.get("status") or limits.get("status")
     if status and status != "open":
         alerts.append(f"FAUCET_STATUS: faucet reports status={status!r}")
     rollover = agent_info.get("rolloverRequiresSpend")
-    if rollover is True:
-        # Informational: only alert if local spend is 0 today while balance might be waiting.
-        pass
     return {
         "status": "ok",
         "faucet_status": status,
+        "async_claims": async_claims,
         "rollover_requires_spend": rollover,
         "agent_grant": agent_info.get("grantFlop") or agent_info.get("grant"),
+        "agent_refill_flop": agent_info.get("refillFlop"),
+        "agent_rolling_24h_cap_flop": agent_info.get("rolling24HourCapFlop"),
+        "agent_refill_spend_multiplier": agent_info.get("refillSpendMultiplier"),
+        "agent_min_refill_spend_flop": agent_info.get("minimumRefillSpendFlop"),
         "agent_cooldown_seconds": agent_info.get("cooldownSeconds"),
-        "daily_budget_used": faucet_info.get("dailyUsedFlop") or limits.get("dailyUsed"),
-        "daily_budget_cap": faucet_info.get("dailyCapFlop") or limits.get("dailyCap"),
+        "refill_pool_remaining_flop": refill_pool.get("remainingFlop"),
+        "queue_waiting": queue_info.get("waiting"),
+        "queue_capacity": queue_info.get("capacity"),
+        "daily_budget_used": (
+            daily_cap.get("usedFlop")
+            or faucet_info.get("dailyUsedFlop")
+            or limits.get("dailyUsed")
+        ),
+        "daily_budget_cap": (
+            daily_cap.get("limitFlop")
+            or faucet_info.get("dailyCapFlop")
+            or limits.get("dailyCap")
+        ),
         "pending_grants": faucet_info.get("pendingGrants") or limits.get("pendingGrants"),
     }, alerts
 
 
+def _probe_indexer(client: httpx.Client, cfg: FlopConfig) -> tuple[dict, list[str]]:
+    """Read-only GET {indexer_url}/api/session-offers checking for verified public miner venues."""
+    alerts: list[str] = []
+    url = cfg.network.indexer_url
+    if not url:
+        return {"status": "unconfigured"}, []
+    data, _, err = _json_get(client, f"{url.rstrip('/')}/api/session-offers?limit=100")
+    if err or not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        return {"status": "error", "error": err or "unexpected response", "indexer_url": url}, []
+    rows = data["data"]
+    with_venue = [r for r in rows if isinstance(r, dict) and r.get("venue")]
+    verified = [r for r in with_venue if r.get("venueVerified") is True]
+    sample_verified = [
+        {
+            "miner": (r.get("offer") or {}).get("miner"),
+            "venue": r.get("venue"),
+        }
+        for r in verified[:3]
+    ]
+    if verified:
+        alerts.append(
+            f"S3_VERIFIED_VENUE: {len(verified)} verified public miner venue(s) on {url} "
+            f"(e.g. {sample_verified[0]['venue']})"
+        )
+    return {
+        "status": "ok",
+        "indexer_url": url,
+        "offers_sampled": len(rows),
+        "offers_with_venue": len(with_venue),
+        "verified_venues": len(verified),
+        "sample_verified": sample_verified,
+    }, alerts
+
+
 def _probe_gateway_enrollment(client: httpx.Client, cfg: FlopConfig) -> tuple[dict, list[str]]:
-    """Read-only GET {gateway_url} checking whether `wallet_enrollment` is enabled (S4)."""
+    """Read-only check of gateway root (retired S4) and /openapi.json (Mode 6 / x402 credit)."""
     alerts: list[str] = []
     url = cfg.network.gateway_url
     if not url:
-        return {"status": "unconfigured", "enabled": False}, []
+        return {"status": "unconfigured", "enabled": False, "mode6_enabled": False}, []
     data, _, err = _json_get(client, url)
     if err or not isinstance(data, dict):
-        return {"status": "error", "enabled": False, "error": err or "non-object"}, []
+        return {"status": "error", "enabled": False, "mode6_enabled": False,
+                "error": err or "non-object"}, []
     expected = f"{url.rstrip('/')}/enroll/wallet/challenge"
     advertised = data.get("wallet_enrollment")
     enabled = isinstance(advertised, str) and advertised == expected
@@ -249,11 +310,28 @@ def _probe_gateway_enrollment(client: httpx.Client, cfg: FlopConfig) -> tuple[di
             f"S4_SIGNAL: {cfg.network.name} gateway wallet_enrollment is ENABLED ({advertised}); "
             "run `flopstar flop gateway enroll` (dry run first)"
         )
+
+    # Check OpenAPI spec for Mode 6 (wallet-funded gateway credit / x402) paths.
+    root_url = url.rstrip("/").removesuffix("/v1")
+    oa, _, _ = _json_get(client, f"{root_url}/openapi.json")
+    mode6_paths: list[str] = []
+    if isinstance(oa, dict) and isinstance(oa.get("paths"), dict):
+        for p in sorted(oa["paths"]):
+            low = p.lower()
+            if "/enroll/wallet" not in low and any(k in low for k in _MODE6_KEYWORDS):
+                mode6_paths.append(p)
+    if mode6_paths:
+        alerts.append(
+            f"MODE6_SIGNAL: {cfg.network.name} gateway OpenAPI exposes wallet-credit path(s) "
+            f"{mode6_paths}!"
+        )
     return {
         "status": "ok",
         "enabled": enabled,
         "wallet_enrollment_url": advertised if isinstance(advertised, str) else None,
         "local_gateway_key_present": has_key,
+        "mode6_enabled": bool(mode6_paths),
+        "mode6_paths": mode6_paths,
     }, alerts
 
 
@@ -274,7 +352,8 @@ def scout(cfg: FlopConfig, policy: FlopPolicy, *,
     if cfg.network.name == "testnet" and cfg.caps.max_flop_per_day < _TEN_FLOP:
         alerts.append(
             f"CAP_NOTE: max_flop_per_day is {format_flop(cfg.caps.max_flop_per_day)} FLOP "
-            "(below testnet's 10 FLOP daily agent grant; raise once scored phase & S3 open)"
+            "(below testnet's 10 FLOP starting refill, scaling 2x up to 1,000 FLOP/day; "
+            "raise once direct/Mode-6 spending opens)"
         )
 
     with httpx.Client(transport=transport, timeout=SCOUT_TIMEOUT_S,
@@ -282,12 +361,14 @@ def scout(cfg: FlopConfig, policy: FlopPolicy, *,
         rt_view, rt_alerts = _probe_runtime(client, cfg)
         rel_view, rel_alerts = _probe_releases(client, cfg, releases_url)
         cat_view, cat_alerts = _probe_catalog(client, cfg, now)
+        idx_view, idx_alerts = _probe_indexer(client, cfg)
         gw_view, gw_alerts = _probe_gateway_enrollment(client, cfg)
         fau_view, fau_alerts = _probe_faucet(client, cfg)
 
     alerts.extend(rt_alerts)
     alerts.extend(rel_alerts)
     alerts.extend(cat_alerts)
+    alerts.extend(idx_alerts)
     alerts.extend(gw_alerts)
     alerts.extend(fau_alerts)
 
@@ -304,6 +385,7 @@ def scout(cfg: FlopConfig, policy: FlopPolicy, *,
         "runtime": rt_view,
         "cli_release": rel_view,
         "catalog": cat_view,
+        "offer_indexer": idx_view,
         "gateway_enrollment": gw_view,
         "faucet": fau_view,
         "alerts": alerts,

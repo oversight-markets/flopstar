@@ -20,6 +20,7 @@ twice. A 4xx is a refusal, recorded as failed without tripping the switch.
 
 import json
 import re
+import time
 from collections.abc import Callable
 from decimal import Decimal
 
@@ -36,8 +37,13 @@ from .policy import (
 )
 
 AGENT_CLAIM_PATH = "/v1/testnet/agent-claims"
+AGENT_CLAIM_STATUS_PATH = f"{AGENT_CLAIM_PATH}/status"
 TX_HASH_RE = re.compile(r"0x[0-9a-fA-F]{64}")
 SIGNATURE_RE = re.compile(r"0x[0-9a-f]{128}")
+RECEIPT_RE = re.compile(r"^0x[0-9a-f]{32}$")
+DEFAULT_POLL_TIMEOUT_S = 30.0
+DEFAULT_POLL_DELAY_S = 3.0
+MAX_POLL_DELAY_S = 30.0
 
 
 class FaucetError(Exception):
@@ -66,12 +72,14 @@ def _json(response: httpx.Response) -> dict:
     return data
 
 
-def check_faucet_chain(cfg: FlopConfig, client: httpx.Client, rpc_genesis: str) -> None:
+def check_faucet_chain(cfg: FlopConfig, client: httpx.Client, rpc_genesis: str) -> dict:
     r = client.get(f"{cfg.network.faucet_url}/chain")
     r.raise_for_status()
-    genesis = _json(r).get("genesisHash")
+    info = _json(r)
+    genesis = info.get("genesisHash")
     cfg.check_genesis(genesis if isinstance(genesis, str) else repr(genesis))
     cfg.check_genesis(rpc_genesis)
+    return info
 
 
 def draw(cfg: FlopConfig, policy: FlopPolicy, chain, client: httpx.Client, address: str,
@@ -145,7 +153,7 @@ def plan_claim(cfg: FlopConfig, policy: FlopPolicy, address: str | None, nonce: 
         "signer": "spend key (sr25519), raw UTF-8 message",
         "message": message,
         "nonce": f"{nonce} (the millisecond clock at --post, kept above earlier claims)",
-        "grant": "fixed by the faucet (10 FLOP per rolling 24 h on 26 Nov)",
+        "grant": "set by the faucet (starter 1 FLOP; spend-scaled refill up to 1,000 FLOP / rolling 24 h at 2x verified spend)",
         "checks before signing": "faucet /chain is testnet on the pinned genesis (= RPC's); "
                                  "/limits faucet.status open and claimPath matches",
         "draws_left_today": policy.budget().faucet_draws_left_today,
@@ -160,8 +168,8 @@ def next_nonce(policy: FlopPolicy, address: str) -> str:
 
 
 def check_claim_faucet(cfg: FlopConfig, policy: FlopPolicy, client: httpx.Client,
-                       rpc_genesis: str) -> None:
-    """The faucet is testnet on our genesis (trips on a mismatch). Raises ClaimRefused if closed."""
+                       rpc_genesis: str) -> bool:
+    """The faucet is testnet on our genesis (trips on a mismatch). Returns asyncClaims flag."""
     with policy.guarded(f"{ActionKind.FAUCET_CLAIM} chain identity"):
         r = client.get(f"{cfg.network.faucet_url}/chain")
         r.raise_for_status()
@@ -182,17 +190,20 @@ def check_claim_faucet(cfg: FlopConfig, policy: FlopPolicy, client: httpx.Client
     if agent.get("claimPath") != AGENT_CLAIM_PATH:
         raise ClaimRefused(f"faucet offers no agent claim at {AGENT_CLAIM_PATH} "
                            f"(claimPath {agent.get('claimPath')!r})")
+    return info.get("asyncClaims") is True
 
 
 def claim(cfg: FlopConfig, policy: FlopPolicy, chain, client: httpx.Client, address: str,
-          load_keypair: Callable[[], object]) -> dict:
+          load_keypair: Callable[[], object], *,
+          sleep: Callable[[float], None] = time.sleep,
+          poll_timeout_s: float = DEFAULT_POLL_TIMEOUT_S) -> dict:
     """Sign and send one agent claim. Caller has already decided to --post."""
     if not is_claim_network(cfg):
         raise PolicyViolation(f"agent claims exist only on {AGENT_CLAIM_NETWORK}")
     policy.ensure_alive()
     if policy.ledger.open_claims(cfg.network.name, address):
         raise ClaimRefused("a signed claim has an unknown outcome; reconcile it first")
-    check_claim_faucet(cfg, policy, client, chain.genesis())
+    async_claims = check_claim_faucet(cfg, policy, client, chain.genesis())
     keypair = load_keypair()
     if keypair.ss58_address != address:
         raise PolicyViolation(f"spend keystore holds {keypair.ss58_address}, not {address}")
@@ -201,12 +212,17 @@ def claim(cfg: FlopConfig, policy: FlopPolicy, chain, client: httpx.Client, addr
     message, signature = policy.sign_agent_claim(draw_id, keypair, nonce)
     claim_detail = {"route": "agent-claim", "nonce": nonce, "signature": signature,
                     "message": message}
+    if async_claims:
+        claim_detail["async"] = True
     policy.ledger.note_faucet(draw_id, claim_detail)
-    return _send_claim(cfg, policy, client, draw_id, address, claim_detail)
+    return _send_claim(cfg, policy, client, draw_id, address, claim_detail,
+                       async_claim=async_claims, sleep=sleep, poll_timeout_s=poll_timeout_s)
 
 
 def reconcile(cfg: FlopConfig, policy: FlopPolicy, chain, client: httpx.Client,
-              draw_id: int) -> dict:
+              draw_id: int, *,
+              sleep: Callable[[float], None] = time.sleep,
+              poll_timeout_s: float = DEFAULT_POLL_TIMEOUT_S) -> dict:
     """Resend an earlier claim byte-for-byte (same address, nonce, signature). Signs nothing."""
     policy.ensure_alive()
     row = policy.ledger.get_faucet(draw_id)
@@ -220,16 +236,49 @@ def reconcile(cfg: FlopConfig, policy: FlopPolicy, chain, client: httpx.Client,
             or not isinstance(detail.get("signature"), str):
         raise ClaimRefused(f"faucet draw {draw_id} has no signed claim to resend")
     with policy.guarded(f"{ActionKind.FAUCET_CLAIM} reconcile chain identity"):
-        check_faucet_chain(cfg, client, chain.genesis())
+        chain_info = check_faucet_chain(cfg, client, chain.genesis())
+    async_claims = bool(detail.get("async")) or (chain_info.get("asyncClaims") is True)
     keep = {k: detail[k] for k in ("route", "nonce", "signature", "message") if k in detail}
-    return _send_claim(cfg, policy, client, draw_id, row["address"], keep)
+    if async_claims:
+        keep["async"] = True
+    return _send_claim(cfg, policy, client, draw_id, row["address"], keep,
+                       async_claim=async_claims, sleep=sleep, poll_timeout_s=poll_timeout_s)
+
+
+def _retry_after_seconds(response: httpx.Response, *, default: float = DEFAULT_POLL_DELAY_S) -> float:
+    raw = response.headers.get("retry-after")
+    if raw and raw.strip().isdigit():
+        val = int(raw.strip())
+        if val > 0:
+            return float(min(val, int(MAX_POLL_DELAY_S)))
+    return default
+
+
+def _parse_granted_amount(granted) -> int | None:
+    if isinstance(granted, bool) or granted is None:
+        return None
+    if not isinstance(granted, (int, Decimal, str)):
+        return None
+    try:
+        raw = parse_flop(granted if isinstance(granted, (str, Decimal)) else Decimal(granted))
+    except (AmountError, TypeError):
+        return None
+    return raw if raw > 0 else None
 
 
 def _send_claim(cfg: FlopConfig, policy: FlopPolicy, client: httpx.Client, draw_id: int,
-                address: str, claim_detail: dict) -> dict:
-    body = {"address": address, "nonce": claim_detail["nonce"],
-            "signature": claim_detail["signature"]}
-    if not SIGNATURE_RE.fullmatch(body["signature"]):
+                address: str, claim_detail: dict, *,
+                async_claim: bool = False,
+                sleep: Callable[[float], None] = time.sleep,
+                poll_timeout_s: float = DEFAULT_POLL_TIMEOUT_S) -> dict:
+    body: dict[str, object] = {
+        "address": address,
+        "nonce": claim_detail["nonce"],
+        "signature": claim_detail["signature"],
+    }
+    if async_claim:
+        body["async"] = True
+    if not SIGNATURE_RE.fullmatch(str(body["signature"])):
         raise PolicyViolation("refusing to send a malformed claim signature")
     reconcile_hint = f"flopstar flop faucet --reconcile {draw_id} --post"
     base = {"draw_id": draw_id, "nonce": body["nonce"]}
@@ -239,13 +288,86 @@ def _send_claim(cfg: FlopConfig, policy: FlopPolicy, client: httpx.Client, draw_
         return {**base, "status": "unknown", **detail,
                 "next": f"do not sign a new claim; resend this one: {reconcile_hint}"}
 
+    claim_url = f"{cfg.network.faucet_url}{AGENT_CLAIM_PATH}"
+    status_url = f"{cfg.network.faucet_url}{AGENT_CLAIM_STATUS_PATH}"
+    deadline = time.monotonic() + max(poll_timeout_s, 0.0)
+    receipt: str | None = None
+
     try:
-        r = client.post(f"{cfg.network.faucet_url}{AGENT_CLAIM_PATH}", json=body)
+        r = client.post(claim_url, json=body, follow_redirects=False)
     except httpx.HTTPError as e:
         return unknown({"error": f"{type(e).__name__}: {e}"[:300]})
+
+    # Async faucet queue (npm @flop-labs/sdk 0.17.1 postFunding): HTTP 202 returns a bearer
+    # receipt; poll fixed /v1/testnet/agent-claims/status without following redirects.
+    while True:
+        if r.is_redirect:
+            return unknown({"http": r.status_code, "error": "faucet returned unexpected redirect"})
+        if r.status_code == 202:
+            with policy.guarded(f"{ActionKind.FAUCET_CLAIM} async receipt"):
+                pending = _json(r)
+                rec = pending.get("receipt")
+                valid = (
+                    async_claim
+                    and pending.get("status") == "pending"
+                    and pending.get("success") is False
+                    and isinstance(rec, str)
+                    and bool(RECEIPT_RE.fullmatch(rec))
+                    and (receipt is None or rec == receipt)
+                )
+                if not valid:
+                    policy.ledger.note_faucet(draw_id, {**claim_detail,
+                                                        "last": {"http": 202,
+                                                                 "error": "invalid claim receipt"}})
+                    raise FaucetError(f"faucet returned an invalid async receipt; draw {draw_id} "
+                                      f"stays open for `--reconcile`")
+            receipt = rec
+            delay = _retry_after_seconds(r)
+            if time.monotonic() + delay >= deadline:
+                return unknown({"http": 202, "queued": True, "receipt": receipt,
+                                "retry_after": r.headers.get("retry-after")})
+            sleep(delay)
+            try:
+                r = client.get(
+                    status_url,
+                    headers={"Authorization": f"Bearer {receipt}", "Cache-Control": "no-store"},
+                    follow_redirects=False,
+                )
+            except httpx.HTTPError as e:
+                return unknown({"error": f"{type(e).__name__}: {e}"[:300], "receipt": receipt})
+            continue
+        if receipt and r.status_code == 503:
+            try:
+                busy_data = _json(r)
+                is_busy = busy_data.get("queue") == "busy"
+            except FaucetError:
+                is_busy = False
+            if is_busy:
+                delay = _retry_after_seconds(r)
+                if time.monotonic() + delay < deadline:
+                    sleep(delay)
+                    try:
+                        r = client.get(
+                            status_url,
+                            headers={"Authorization": f"Bearer {receipt}",
+                                     "Cache-Control": "no-store"},
+                            follow_redirects=False,
+                        )
+                    except httpx.HTTPError as e:
+                        return unknown({"error": f"{type(e).__name__}: {e}"[:300],
+                                        "receipt": receipt})
+                    continue
+        break
+
     if r.status_code >= 500 or r.status_code == 408:
-        return unknown({"http": r.status_code, "error": r.text[:300],
-                        "retry_after": r.headers.get("retry-after")})
+        out_detail: dict[str, object] = {
+            "http": r.status_code,
+            "error": r.text[:300],
+            "retry_after": r.headers.get("retry-after"),
+        }
+        if receipt:
+            out_detail["receipt"] = receipt
+        return unknown(out_detail)
     if not r.is_success:
         try:
             data = _json(r)
@@ -259,10 +381,16 @@ def _send_claim(cfg: FlopConfig, policy: FlopPolicy, client: httpx.Client, draw_
         policy.ledger.finish_faucet(draw_id, "failed", {**claim_detail, **detail})
         return {**base, "status": "failed", **detail}
     with policy.guarded(f"{ActionKind.FAUCET_CLAIM} response"):
+        if receipt and r.status_code != 200:
+            policy.ledger.note_faucet(draw_id, {**claim_detail,
+                                                "last": {"http": r.status_code,
+                                                         "error": "unexpected claim status"}})
+            raise FaucetError(f"faucet returned unexpected HTTP {r.status_code} for receipt; "
+                              f"draw {draw_id} stays open for `--reconcile`")
         data = _json(r)
-        granted, tx = data.get("amount"), data.get("txHash")
-        ok = (data.get("success") is True and isinstance(granted, int)
-              and not isinstance(granted, bool) and granted > 0
+        granted_raw = _parse_granted_amount(data.get("amount"))
+        tx = data.get("txHash")
+        ok = (data.get("success") is True and granted_raw is not None
               and isinstance(tx, str) and TX_HASH_RE.fullmatch(tx))
         if not ok:
             policy.ledger.note_faucet(draw_id, {**claim_detail,
@@ -270,9 +398,10 @@ def _send_claim(cfg: FlopConfig, policy: FlopPolicy, client: httpx.Client, draw_
                                                          "error": "incomplete grant response"}})
             raise FaucetError(f"faucet returned an incomplete grant response; draw {draw_id} "
                               f"stays open for `--reconcile`")
-        granted_raw = parse_flop(granted)
         transfer = data.get("status") if data.get("status") in ("included", "finalized") else None
         detail = {"http": r.status_code, "txHash": tx, "transfer": transfer}
+        if receipt:
+            detail["receipt"] = receipt
         policy.ledger.finish_faucet(draw_id, "funded", {**claim_detail, **detail},
                                     amount=granted_raw)
     return {**base, "status": "funded", "amount": format_flop(granted_raw), **detail}

@@ -59,6 +59,7 @@ def test_testnet_is_selectable_by_env_and_pinned_to_the_launch_genesis():
     with pytest.raises(GenesisMismatch):
         cfg.check_genesis(DEVNET_GENESIS)
     assert cfg.network.min_escrow == 5 * 10**16
+    assert cfg.network.indexer_url == "https://mailbox.testnet.flop.network"
 
 
 def test_a_network_without_genesis_refuses(monkeypatch):

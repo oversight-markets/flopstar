@@ -147,3 +147,70 @@ def test_cli_scout_json_is_read_only(tmp_path, monkeypatch, capsys):
     assert payload["runtime"]["genesis_matches_pin"] is True
     assert payload["local"]["configured_miners"] == 3
     assert not cfg.kill_path.exists()
+
+
+def test_scout_reads_nested_testnet_faucet_indexer_and_mode6_signals(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 14, 17, 0, tzinfo=UTC)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.method == "POST":
+            body = json.loads(request.content)
+            if body["method"] == "state_getRuntimeVersion":
+                return httpx.Response(200, json={
+                    "jsonrpc": "2.0", "id": 1,
+                    "result": {"specName": "flop-testnet", "specVersion": 1014049},
+                })
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": TESTNET_GENESIS})
+        if url == scout.RELEASES_URL:
+            return httpx.Response(200, json={"cli": {"image": CLI_IMAGE, "version": "0.1.650"}})
+        if url.endswith("/v1"):
+            return httpx.Response(200, json={"name": "FLOP Inference API"})
+        if url.endswith("/openapi.json"):
+            return httpx.Response(200, json={"paths": {"/chat/completions": {}, "/x402/credit": {}}})
+        if url.endswith("/models"):
+            return httpx.Response(200, json={"data": []})
+        if "/api/session-offers" in url:
+            return httpx.Response(200, json={"data": [{
+                "offer": {"miner": "5HEW99y1m95amEterVyTEDrjNYcBoujek8zAy4j42aHjAuPr"},
+                "venue": "https://miner.example.org",
+                "venueVerified": True,
+            }]})
+        if url.endswith("/chain"):
+            return httpx.Response(200, json={"network": "testnet", "asyncClaims": True})
+        if url.endswith("/limits"):
+            return httpx.Response(200, json={
+                "faucet": {
+                    "status": "open",
+                    "dailyCap": {"limitFlop": "55000000", "usedFlop": "29000000"},
+                    "pendingGrants": 12,
+                    "agent": {
+                        "grantFlop": 1,
+                        "refillFlop": 10,
+                        "rolling24HourCapFlop": 1000,
+                        "refillSpendMultiplier": 2,
+                        "minimumRefillSpendFlop": "0.425",
+                        "rolloverRequiresSpend": True,
+                        "cooldownSeconds": 86400,
+                        "pools": {"refill": {"remainingFlop": "21000000"}},
+                        "queue": {"waiting": 17, "capacity": 2800},
+                    },
+                },
+            })
+        return httpx.Response(404)
+
+    cfg, _, policy, _ = make(tmp_path, monkeypatch, text=config_text("testnet"))
+    report = scout.scout(cfg, policy, transport=httpx.MockTransport(handler), now=now)
+
+    assert report["faucet"]["async_claims"] is True
+    assert report["faucet"]["agent_rolling_24h_cap_flop"] == 1000
+    assert report["faucet"]["agent_refill_spend_multiplier"] == 2
+    assert report["faucet"]["agent_min_refill_spend_flop"] == "0.425"
+    assert report["faucet"]["queue_waiting"] == 17
+    assert report["faucet"]["daily_budget_cap"] == "55000000"
+    assert report["offer_indexer"]["verified_venues"] == 1
+    assert report["gateway_enrollment"]["mode6_enabled"] is True
+    assert report["gateway_enrollment"]["mode6_paths"] == ["/x402/credit"]
+    assert any(a.startswith("S3_VERIFIED_VENUE:") for a in report["alerts"])
+    assert any(a.startswith("MODE6_SIGNAL:") for a in report["alerts"])
+    assert not cfg.kill_path.exists()
